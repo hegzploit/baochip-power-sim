@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# Native (no container) driver for baochip/vex-sim: the build_model and run_sim
+# steps of vex-sim/docker/entrypoint.sh, with every path under this directory.
+# vex-sim/ is a checkout of its branch `netlist`, venv/ a Python with its LiteX.
+#
+#   ./vexsim-native [--netlist] [--view soc|sce] [--bios FILE] [--out DIR] [build|sim]
+#
+# sim (default) builds the model if it is missing, then runs a boot image:
+# FILE, or the firmware vex-sim bundles. The image only enters a run through
+# the boot memory's init file, so another one needs no rebuild.
+# Output: sim.fst and console.log in DIR, by default out/<view>[-netlist]/.
+# build applies patches/*.patch to their testbench first (baochip-1x).
+# Env: VEXSIM_THREADS (5), VEXSIM_JOBS (80 % of the cores), VEXSIM_TIMEOUT
+#      (1800 s), VEXSIM_TRACE_START/END (ps; they take effect at build),
+#      VEXSIM_RUNS (where a run works and writes its dump first; tmp/ here).
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+REPO=$HERE/vex-sim
+VERILATE=$REPO/baochip-1x/verilate
+
+# LiteX's Makefile runs `verilator` with flags of its own: bin/verilator adds VEXSIM_VERILATOR_FLAGS.
+export VEXSIM_VERILATOR=$(command -v verilator)
+export PATH=$HERE/bin:$HERE/venv/bin:$PATH
+# libevent headers (the host has the runtime library only)
+export CPATH=$HERE/sysroot/usr/include
+export LIBRARY_PATH=$HERE/sysroot/usr/lib/x86_64-linux-gnu
+export CCACHE_DIR=$HERE/.ccache TMPDIR=$HERE/tmp
+
+NETLIST=0; TAG=soc; VIEW_ARGS=(); MODE=sim; IMAGE=; OUT=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --netlist) NETLIST=1 ;;
+        --view)    TAG=$2; shift ;;
+        --bios)    IMAGE=$(realpath "$2"); shift ;;
+        --out)     OUT=$(realpath -m "$2"); shift ;;
+        build|sim) MODE=$1 ;;
+        *) echo "unknown argument: $1" >&2; exit 1 ;;
+    esac
+    shift
+done
+case "$TAG" in soc) ;; sce) VIEW_ARGS=(--sce) ;; *) echo "unknown view: $TAG" >&2; exit 1 ;; esac
+export VEXSIM_NETLIST=$NETLIST          # bao_common.py reads it; lib/netlist is its default dir
+# In the netlist core every cell's output stays a signal of its own. Verilator's gate and dataflow
+# optimizations each give a buffer's or delay cell's output its input's signal, and two equal gates on
+# the same inputs one signal: a toggle count over the dump then misses them. Either alone still merges
+# (tests/cell-outputs/check.py: 10 cell outputs are 5 signals by default, 10 with both off). The tie
+# cells' outputs, constants, still share one. With both off the simulation is about 6 times slower, and
+# every event of it is one clock cycle earlier than in the RTL model.
+# -g0: LiteX compiles with -ggdb, and without those passes the C++ is so large that the debug info is
+# hundreds of GB of temporary files (it stalled this disk) and too large to link.
+export VEXSIM_VERILATOR_FLAGS=
+if [ "$NETLIST" = 1 ]; then TAG=$TAG-netlist; VEXSIM_VERILATOR_FLAGS="-fno-gate -fno-dfg -CFLAGS -g0"; fi
+# A model starts only where there are as many CPUs as the threads it was built for (5): one built for another
+# count, as for a CI runner of 4 CPUs, has a directory of its own.
+[ "${VEXSIM_THREADS:-5}" = 5 ] || TAG=$TAG-${VEXSIM_THREADS}t
+MODEL=$VERILATE/build/sim-$TAG/gateware
+BIOS=$REPO/firmware/boot.bin           # the image a model is built with
+log() { echo ">> [$(date +%H:%M:%S)] $*"; }
+
+build_model() {
+    cd "$VERILATE"
+    # Our changes to their testbench (patches/), applied once: a patch that reverses cleanly is in.
+    local patch
+    for patch in "$HERE"/patches/*.patch; do
+        git -C "$REPO/baochip-1x" apply --reverse --check "$patch" 2>/dev/null \
+            || git -C "$REPO/baochip-1x" apply "$patch"
+    done
+    mkdir -p build/gateware build/software build/sim/gateware
+    [ "$NETLIST" = 1 ] || install -m 0644 "$REPO/golden/cram_axi.v" build/gateware/cram_axi.v
+    log "building SoC defs ($TAG)"
+    python3 ./bao_soc.py --svd-only --vextype vexi "${VIEW_ARGS[@]}"
+    log "verilating + compiling model for $TAG"
+    # LiteX runs Vsim itself when the build ends; stop that run as soon as it
+    # starts (run_sim does the real one). setsid gives the build a session of
+    # its own, so pkill reaches only its Vsim.
+    setsid python3 ./bao_soc.py --vextype vexi --speed normal "${VIEW_ARGS[@]}" \
+        --bios "$BIOS" --boot-offset 0x000000 --gtkwave-savefile \
+        --threads "${VEXSIM_THREADS:-5}" --jobs "${VEXSIM_JOBS:-$(( $(nproc) * 8 / 10 ))}" \
+        --trace --trace-start "${VEXSIM_TRACE_START:-0}" --trace-end "${VEXSIM_TRACE_END:-200000000000}" \
+        --trace-fst --non-interactive &
+    local pid=$!
+    while kill -0 $pid 2>/dev/null; do
+        pkill -x Vsim -s $pid 2>/dev/null && break
+        sleep 2
+    done
+    wait $pid || true
+    [ -x build/sim/gateware/obj_dir/Vsim ] || { echo "error: build failed - no Vsim produced" >&2; exit 1; }
+    rm -f build/sim/gateware/sim.fst
+    rm -rf "$MODEL"; mkdir -p "$(dirname "$MODEL")"
+    cp -al build/sim/gateware "$MODEL"
+    log "model ready in $MODEL"
+}
+
+run_sim() {
+    [ -x "$MODEL/obj_dir/Vsim" ] || build_model
+    local out=${OUT:-$HERE/out/$TAG} run
+    mkdir -p "$out"
+    run=$(mktemp -d "${VEXSIM_RUNS:-$TMPDIR}/vexsim-run.XXXX")
+    find "$MODEL" -maxdepth 1 ! -name obj_dir ! -name gateware -exec cp -rL {} "$run/" \;
+    ln -s "$MODEL/obj_dir" "$run/obj_dir"
+    cd "$run"
+    # The ReRAM's init file, as soc_oss/axi_ram.py writes it: a 64-bit word a line, in binary.
+    [ -z "$IMAGE" ] || python3 -c '
+import sys
+image = open(sys.argv[1], "rb").read()
+image += bytes(-len(image) % 8)
+print("\n".join(format(int.from_bytes(image[at:at + 8], "little"), "064b") for at in range(0, len(image), 8)))
+' "$IMAGE" > reram_mem.init
+    log "running simulation (wall-clock cap ${VEXSIM_TIMEOUT:-1800}s)"
+    # script gives Vsim a pty, so its console output is line-buffered. sim-libs/ is of a prebuilt model
+    # (ci/bundle.sh): the libraries it was linked against that this system may not have.
+    LD_LIBRARY_PATH=$HERE/sim-libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} \
+    /usr/bin/time -f ">> Vsim: %e s wall, %U s user, %M KB peak" \
+        timeout "${VEXSIM_TIMEOUT:-1800}" script -qec './obj_dir/Vsim < /dev/null' /dev/null < /dev/null 2>&1 \
+        | tee "$out/console.log" || true
+    [ -f sim.fst ] && mv -f sim.fst "$out/sim.fst" && log "waveform: $out/sim.fst ($(du -h "$out/sim.fst" | cut -f1))"
+    log "duart console lines: $(grep -c '\[duart\]' "$out/console.log" || true)"
+    cd "$HERE"; rm -rf "$run"
+}
+
+case "$MODE" in
+    build) build_model ;;
+    sim)   run_sim ;;
+esac

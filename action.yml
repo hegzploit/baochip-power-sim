@@ -1,0 +1,39 @@
+name: Baochip power simulator
+description: Set up the simulator of the Baochip-1x CPU's taped-out netlist, which counts the toggles of every cell output while firmware runs.
+inputs:
+  simulator:
+    description: The release of this repository that holds the prebuilt simulator (ci/bundle.sh)
+    default: simulator-1
+outputs:
+  path:
+    description: The simulator's directory, for a Python's module path - power.py and experiment.py are in it
+    value: ${{ steps.setup.outputs.path }}
+  python:
+    description: A Python with what the two import, numpy and pywellen
+    value: ${{ steps.setup.outputs.python }}
+runs:
+  using: composite
+  steps:
+    - name: Assembler, Python and the prebuilt simulator
+      id: setup
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BUNDLE_REPOSITORY: ${{ github.action_repository || github.repository }}
+        WORK: ${{ runner.temp }}/baochip-power-sim
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq --no-install-recommends gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf time zstd
+        # the harness calls its tools riscv32-none-elf-*; Ubuntu's build both widths under riscv64-unknown-elf-*
+        mkdir -p "$WORK/bin"
+        for tool in gcc objcopy objdump nm readelf; do
+          ln -sf "$(command -v riscv64-unknown-elf-$tool)" "$WORK/bin/riscv32-none-elf-$tool"
+        done
+        echo "$WORK/bin" >> "$GITHUB_PATH"
+        python3 -m venv "$WORK/venv"
+        "$WORK/venv/bin/pip" install -q numpy pywellen==0.25.7
+        gh release download "${{ inputs.simulator }}" -R "$BUNDLE_REPOSITORY" -p 'baochip-netlist-sim.tar.zst' -D "$WORK"
+        zstd -dc "$WORK/baochip-netlist-sim.tar.zst" | tar -x -C "${{ github.action_path }}"
+        mkdir -p "${{ github.action_path }}/tmp"
+        echo "path=${{ github.action_path }}" >> "$GITHUB_OUTPUT"
+        echo "python=$WORK/venv/bin/python" >> "$GITHUB_OUTPUT"

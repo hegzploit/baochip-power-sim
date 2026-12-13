@@ -1,0 +1,14 @@
+diff --git a/verilate/bao_soc.py b/verilate/bao_soc.py
+index 68985b8..960d3d7 100644
+--- a/verilate/bao_soc.py
++++ b/verilate/bao_soc.py
+@@ -310,7 +310,8 @@ def common_extensions(self):
+     ]
+ 
+     self.specials += Instance("finisher",
+-        i_report=self.test,
++        # The testbench's own CSR `report` is printed too: the netlist core leaves `test` undriven.
++        i_report=self.test | self.report.storage,
+         i_done=self.sim.done,
+         i_clk = ClockSignal(),
+     )

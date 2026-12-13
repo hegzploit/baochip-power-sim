@@ -1,0 +1,4 @@
+#!/bin/sh
+# LiteX's simulation Makefile calls `verilator` with flags of its own; this passes on ours as well
+# (vexsim-native sets both variables).
+exec "$VEXSIM_VERILATOR" "$@" $VEXSIM_VERILATOR_FLAGS

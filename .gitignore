@@ -1,0 +1,9 @@
+# what a machine builds or downloads, not the project
+/vex-sim/
+/venv
+/out/
+/tmp/
+/sysroot/
+/sim-libs/
+/.ccache/
+__pycache__/
