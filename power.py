@@ -187,11 +187,12 @@ def place(pin):
 
 
 def disassembly(path):
-    """Of a fw.dis: {address: the instruction there}, and {label: its address}."""
+    """Of a fw.dis: {address: the instruction there}, and {label: its address}. An instruction is without
+    what objdump adds after a `#`: its guess of the address a load or a store is of, wrong for the stack's."""
     instructions, labels = {}, {}
     for line in path.read_text().splitlines():
         if match := re.match(r'\s*([0-9a-f]+):\s+[0-9a-f]+\s+(.*)', line):
-            instructions[int(match[1], 16)] = ' '.join(match[2].split())
+            instructions[int(match[1], 16)] = ' '.join(match[2].split('#')[0].split())
         elif match := re.match(r'([0-9a-f]+) <(\w+)>:', line):
             labels[match[2]] = int(match[1], 16)
     return instructions, labels

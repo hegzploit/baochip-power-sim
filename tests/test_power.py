@@ -31,6 +31,18 @@ for pin, where in [
     assert power.place(CPU + pin) == where, (pin, power.place(CPU + pin))
 
 
+# A disassembly: the instructions by address, without objdump's guess of a load's address, and the labels.
+import tempfile  # noqa: E402
+
+with tempfile.TemporaryDirectory() as directory:
+    listing = Path(directory) / 'fw.dis'
+    listing.write_text('600000b0 <sequence_routine>:\n'
+                       '600000b0:\t01eea023          \tsw\tt6,0(t5)\n'
+                       '600000b8:\t00c12283          \tlw\tt0,12(sp) # 6100100c <STIMULI_LEFT+0x8>\n'
+                       '600000bc:\t0080006f          \tj\t600000c4 <over>\n')
+    assert power.disassembly(listing) == ({0x600000b0: 'sw t6,0(t5)', 0x600000b8: 'lw t0,12(sp)',
+                                           0x600000bc: 'j 600000c4 <over>'}, {'sequence_routine': 0x600000b0})
+
 # The comments of a generated experiment.S add nothing to what is assembled.
 def assembled(text):
     return [line.split('#')[0].rstrip() for line in text.splitlines() if line.split('#')[0].strip()]
