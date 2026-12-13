@@ -54,8 +54,8 @@ Without `--netlist` both run the RTL core.
 - The compiled model of the netlist. Prebuilt for x86-64 Linux, built for one thread, from this
   repository's release:
 
-      gh release download simulator-1 -R hegzploit/baochip-power-sim
-      zstd -dc baochip-netlist-sim.tar.zst | tar -x       # at the top of this repository
+      # at the top of this repository
+      curl -L https://github.com/hegzploit/baochip-power-sim/releases/download/simulator-1/baochip-netlist-sim.tar.zst | zstd -dc | tar -x
 
   From source, `VEXSIM_THREADS=1 ./vexsim-native --netlist build` builds it from a checkout of vex-sim's
   branch `netlist` in `vex-sim/`, with Verilator 5.050 (vex-sim pins 5.052) and vex-sim's LiteX in `venv/`
