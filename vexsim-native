@@ -109,6 +109,7 @@ run_sim() {
     mkdir -p "$out"
     run=$(mktemp -d "${VEXSIM_RUNS:-$TMPDIR}/vexsim-run.XXXX")
     find "$MODEL" -maxdepth 1 ! -name obj_dir ! -name gateware -exec cp -rL {} "$run/" \;
+    chmod -R u+w "$run"                 # the copies of a model in the Nix store are read-only, as it is
     ln -s "$MODEL/obj_dir" "$run/obj_dir"
     cd "$run"
     # The ReRAM's init file, as soc_oss/axi_ram.py writes it: a 64-bit word a line, in binary.

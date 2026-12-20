@@ -7,3 +7,4 @@
 /sim-libs/
 /.ccache/
 __pycache__/
+/result
