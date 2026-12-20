@@ -3,13 +3,13 @@ description: Set up the simulator of the Baochip-1x CPU's taped-out netlist, whi
 inputs:
   simulator:
     description: The release of this repository that holds the prebuilt simulator (ci/bundle.sh)
-    default: simulator-1
+    default: simulator-2
 outputs:
   path:
     description: The simulator's directory, for a Python's module path - power.py and experiment.py are in it
     value: ${{ steps.setup.outputs.path }}
   python:
-    description: A Python with what the two import, numpy and pywellen
+    description: A Python with what the two import, numpy
     value: ${{ steps.setup.outputs.python }}
 runs:
   using: composite
@@ -29,7 +29,7 @@ runs:
         done
         echo "$WORK/bin" >> "$GITHUB_PATH"
         python3 -m venv "$WORK/venv"
-        "$WORK/venv/bin/pip" install -q numpy pywellen==0.25.7
+        "$WORK/venv/bin/pip" install -q numpy
         # The release by its address: github.action_repository is empty where another action uses this one.
         curl -fsSL "https://github.com/hegzploit/baochip-power-sim/releases/download/${{ inputs.simulator }}/baochip-netlist-sim.tar.zst" \
           | zstd -dc | tar -x -C "${{ github.action_path }}"

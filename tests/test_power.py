@@ -17,7 +17,7 @@ from pre_silicon_flow.firmware.experiment import EXPERIMENTS  # noqa: E402
 addresses = np.array([-1, 8, 8, 12, -1, 16, 20, 20, 4, 8, 12, 16, 20, -1])
 assert power.sequence_runs(addresses, 8, 20) == [(1, 7), (9, 4)]
 
-# Where a cell output is, from ntofu's name of it.
+# Where a cell output is, from its name in pins.txt.
 CPU = 'module TOP->module sim->module cram_axi->module u_netlist->module VexRiscvAxi4->'
 for pin, where in [
         ('module decode_to_execute_RS2_reg_12_->Q', 'register VexRiscvAxi4.decode_to_execute_RS2'),
@@ -31,9 +31,24 @@ for pin, where in [
     assert power.place(CPU + pin) == where, (pin, power.place(CPU + pin))
 
 
-# A disassembly: the instructions by address, without objdump's guess of a load's address, and the labels.
 import tempfile  # noqa: E402
 
+# What a model counted (toggles.cpp), of two cell outputs in cycles 3 to 5 and 10 to 12: the first cycle of
+# each window has only its second step counted. A run is refused where a cycle of it is not counted in both.
+with tempfile.TemporaryDirectory() as directory:
+    batch = Path(directory)
+    (batch / 'cycles.txt').write_text('3 -1 1\n4 8 2\n5 12 2\n10 -1 1\n11 8 2\n12 12 2\n')
+    np.arange(12, dtype=np.uint8).tofile(batch / 'toggles.bin')
+    assert power.in_execute(batch).tolist() == [-1] * 4 + [8, 12] + [-1] * 5 + [8, 12, -1]
+    assert power.per_pin(batch, [(4, 2), (11, 2)], range(2)).tolist() == [[[2, 4], [3, 5]], [[8, 10], [9, 11]]]
+    for runs in ([(3, 2)], [(5, 2)], [(9, 2)]):         # a step of the first cycle not counted, one past, none
+        try:
+            power.per_pin(batch, runs, range(2))
+        except SystemExit:
+            continue
+        raise AssertionError(f'{runs} is counted')
+
+# A disassembly: the instructions by address, without objdump's guess of a load's address, and the labels.
 with tempfile.TemporaryDirectory() as directory:
     listing = Path(directory) / 'fw.dis'
     listing.write_text('600000b0 <sequence_routine>:\n'

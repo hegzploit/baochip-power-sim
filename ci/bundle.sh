@@ -17,6 +17,6 @@ stage=$(mktemp -d "${TMPDIR:-/tmp}/bundle.XXXX"); trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/$MODEL/obj_dir" "$stage/sim-libs"
 find $MODEL -maxdepth 1 ! -name obj_dir ! -name gateware ! -name reram_mem.init -exec cp -rL {} "$stage/$MODEL/" \;
 cp $MODEL/obj_dir/Vsim "$stage/$MODEL/obj_dir/"
-ldd $MODEL/obj_dir/Vsim | awk '/=> \// {print $3}' | grep -E '/lib(json-c|event)[-.]' | xargs -r cp -L -t "$stage/sim-libs"
+LD_LIBRARY_PATH=$PWD/sim-libs ldd $MODEL/obj_dir/Vsim | awk '/=> \// {print $3}' | grep -E '/lib(json-c|event)[-.]' | xargs -r cp -L -t "$stage/sim-libs"
 tar -C "$stage" -c vex-sim sim-libs | zstd -19 -T0 -q -o "$OUT" -f
 ls -l "$OUT"; ls "$stage/sim-libs"

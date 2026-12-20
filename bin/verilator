@@ -1,4 +1,6 @@
 #!/bin/sh
 # LiteX's simulation Makefile calls `verilator` with flags of its own; this passes on ours as well
-# (vexsim-native sets both variables).
-exec "$VEXSIM_VERILATOR" "$@" $VEXSIM_VERILATOR_FLAGS
+# (vexsim-native sets these variables). Of the netlist it then writes where the cell outputs are in the
+# model, for toggles.cpp to count them (pins.py).
+"$VEXSIM_VERILATOR" "$@" $VEXSIM_VERILATOR_FLAGS || exit
+[ "$VEXSIM_NETLIST" != 1 ] || python3 "$(dirname "$0")/../pins.py" obj_dir

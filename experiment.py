@@ -142,12 +142,16 @@ def warm_up(experiment):
     return stimuli
 
 
-def simulate(firmware, stimuli, netlist, out):
+def simulate(firmware, stimuli, netlist, out, toggles=None):
     """Simulate a batch of firmware stimuli in the directory `out`, after the warm-up stimuli, and check
     the replies of both.
 
     firmware: the SocFirmware of `build`. stimuli: those of the batch, in the order the firmware runs them.
     netlist: the gate-level netlist core, not the RTL. `out` gets boot.bin, vexsim.log, console.log and sim.fst.
+    toggles: two addresses (first, last), for the netlist model to count the toggles of its cell outputs in
+    the clock cycles in which its execute stage is at an instruction from the one before the first to the
+    last, and dump nothing (vexsim-native --toggles): `out` gets toggles.bin, cycles.txt and pins.txt for
+    sim.fst.
 
     Raises SystemExit, with the batch's directory, when the simulation fails, the trigger did not rise
     once per stimulus, or a reply differs from the instruction models.
@@ -159,6 +163,7 @@ def simulate(firmware, stimuli, netlist, out):
     try:
         with open(out / 'vexsim.log', 'w') as log:
             ran = subprocess.run([HERE / 'vexsim-native', *(['--netlist'] if netlist else []),
+                                  *(['--toggles', '{:x},{:x}'.format(*toggles)] if toggles else []),
                                   '--bios', image, '--out', out, 'sim'], stdout=log, stderr=subprocess.STDOUT)
         if ran.returncode:
             raise SystemExit(f'vexsim-native failed with {ran.returncode} (see vexsim.log)')

@@ -32,7 +32,8 @@ traces = counts.sum(1)                                  # (stimulus, cycle): all
 execute stage holds the instructions from `first` to `last`. `out/batch-0000/pins.txt` names the cell
 outputs in that order, and `power.place` says of a name which register, RAM or module it is in. Every
 stimulus's reply is checked against the instruction models before anything is counted. A batch of 50
-stimuli takes about a minute on one core.
+stimuli takes about 5 seconds on one core: the model counts the toggles itself while it runs
+(`toggles.cpp`), around the instruction sequence, and writes no dump.
 
 An experiment is what the harness of the pre-silicon-flow project runs (`flow/`): instruction sequences
 between two trigger stores, and the registers a stimulus loads before them. `experiment.py` builds its
@@ -42,27 +43,30 @@ firmware for the Baochip (`firmware/baochip.S`) and runs stimuli in batches; `po
 
     ./experiment.py rtype --count 2000 --netlist      # an experiment's stimuli, every reply checked; no counts
     ./vexsim-native --netlist --bios boot.bin --out out/mine sim       # any boot image: console.log and sim.fst
+    ./vexsim-native --netlist --bios boot.bin --toggles 600000b0,600000d0 --out out/mine sim   # no dump: the
+                              # toggles of each cell output in the cycles around these addresses, toggles.bin
     python3 tests/test_power.py                       # the parts that need no simulation
+    venv/bin/python tests/toggles/check.py            # the toggles counted are those of a dump (pywellen)
 
 Without `--netlist` both run the RTL core.
 
 ## What it needs
 
-- A Python with numpy and pywellen 0.25.7.
+- A Python with numpy.
 - The assembler under the harness's names, `riscv32-none-elf-gcc` and the binutils. On Ubuntu they are in
   `gcc-riscv64-unknown-elf` under another name: `action.yml` links them.
 - The compiled model of the netlist. Prebuilt for x86-64 Linux, built for one thread, from this
   repository's release:
 
       # at the top of this repository
-      curl -L https://github.com/hegzploit/baochip-power-sim/releases/download/simulator-1/baochip-netlist-sim.tar.zst | zstd -dc | tar -x
+      curl -L https://github.com/hegzploit/baochip-power-sim/releases/download/simulator-2/baochip-netlist-sim.tar.zst | zstd -dc | tar -x
 
   From source, `VEXSIM_THREADS=1 ./vexsim-native --netlist build` builds it from a checkout of vex-sim's
   branch `netlist` in `vex-sim/`, with Verilator 5.050 (vex-sim pins 5.052) and vex-sim's LiteX in `venv/`
   (its `VERSIONS` says which): 84 core-minutes. `ci/bundle.sh` packs the result.
 
 The model is built with Verilator's gate and dataflow optimizations off (`vexsim-native` says why): with
-them a buffer's output is its input's signal, and a count over the dump misses almost half of the toggles.
+them a buffer's output is its input's signal, and a count misses almost half of the toggles.
 `tests/cell-outputs/check.py` checks that on a small netlist.
 
 ## In a GitHub workflow
@@ -75,7 +79,7 @@ them a buffer's output is its input's signal, and a count over the dump misses a
     PYTHONPATH: ${{ steps.simulator.outputs.path }}
 ```
 
-The action installs the assembler, makes a Python with numpy and pywellen, and unpacks the prebuilt model.
+The action installs the assembler, makes a Python with numpy, and unpacks the prebuilt model.
 
 ## What it cannot say
 
@@ -85,10 +89,11 @@ testbench puts around it are not counted.
 
 ## Parts
 
-- `power.py`: the counts, from a batch's dump. `experiment.py`: firmware for an experiment, and its
-  stimuli in batches through the simulator.
+- `power.py`: the counts, from what the model counted of a batch. `experiment.py`: firmware for an
+  experiment, and its stimuli in batches through the simulator.
 - `vexsim-native`: builds vex-sim's Verilator model and runs a boot image on it, without their container.
   `patches/`: our change to their testbench. `bin/verilator`: our flags, to LiteX's build.
 - `firmware/`: the Baochip as a platform of the harness. `flow/`: the harness, the experiments and the
   instruction models, from the pre-silicon-flow project.
-- ntofu, where installed, counts the toggles of all cells a second time, as a check.
+- `toggles.cpp`: the toggle count, linked into the netlist model. `pins.py`: where it finds the cell
+  outputs in the model, from the code Verilator writes for a dump.

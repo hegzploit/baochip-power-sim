@@ -3,12 +3,17 @@
 # steps of vex-sim/docker/entrypoint.sh, with every path under this directory.
 # vex-sim/ is a checkout of its branch `netlist`, venv/ a Python with its LiteX.
 #
-#   ./vexsim-native [--netlist] [--view soc|sce] [--bios FILE] [--out DIR] [build|sim]
+#   ./vexsim-native [--netlist] [--view soc|sce] [--bios FILE] [--toggles FIRST,LAST] [--out DIR] [build|sim]
 #
 # sim (default) builds the model if it is missing, then runs a boot image:
 # FILE, or the firmware vex-sim bundles. The image only enters a run through
 # the boot memory's init file, so another one needs no rebuild.
 # Output: sim.fst and console.log in DIR, by default out/<view>[-netlist]/.
+# --toggles FIRST,LAST (addresses, in hex): the netlist model dumps nothing, and
+# counts the toggles of each cell output in the clock cycles in which its
+# execute stage is at an instruction from the one before FIRST to LAST
+# (toggles.cpp): toggles.bin, cycles.txt and pins.txt in DIR. A run is then
+# ten times faster: writing the dump is most of its time.
 # build applies patches/*.patch to their testbench first (baochip-1x).
 # Env: VEXSIM_THREADS (5), VEXSIM_JOBS (80 % of the cores), VEXSIM_TIMEOUT
 #      (1800 s), VEXSIM_TRACE_START/END (ps; they take effect at build),
@@ -32,6 +37,7 @@ while [ $# -gt 0 ]; do
         --netlist) NETLIST=1 ;;
         --view)    TAG=$2; shift ;;
         --bios)    IMAGE=$(realpath "$2"); shift ;;
+        --toggles) export VEXSIM_TOGGLES=$2; shift ;;
         --out)     OUT=$(realpath -m "$2"); shift ;;
         build|sim) MODE=$1 ;;
         *) echo "unknown argument: $1" >&2; exit 1 ;;
@@ -49,7 +55,13 @@ export VEXSIM_NETLIST=$NETLIST          # bao_common.py reads it; lib/netlist is
 # -g0: LiteX compiles with -ggdb, and without those passes the C++ is so large that the debug info is
 # hundreds of GB of temporary files (it stalled this disk) and too large to link.
 export VEXSIM_VERILATOR_FLAGS=
-if [ "$NETLIST" = 1 ]; then TAG=$TAG-netlist; VEXSIM_VERILATOR_FLAGS="-fno-gate -fno-dfg -CFLAGS -g0"; fi
+if [ "$NETLIST" = 1 ]; then
+    TAG=$TAG-netlist
+    VEXSIM_VERILATOR_FLAGS="-fno-gate -fno-dfg -CFLAGS -g0"
+    # The toggle count of --toggles (toggles.cpp): it stands before the function of LiteX that dumps a
+    # time step, and reads the cell outputs where pins.py finds them (bin/verilator runs it).
+    VEXSIM_VERILATOR_FLAGS+=" $HERE/toggles.cpp -LDFLAGS -Wl,--wrap=litex_sim_tracer_dump"
+fi
 # A model starts only where there are as many CPUs as the threads it was built for (5): one built for another
 # count, as for a CI runner of 4 CPUs, has a directory of its own.
 [ "${VEXSIM_THREADS:-5}" = 5 ] || TAG=$TAG-${VEXSIM_THREADS}t
@@ -113,7 +125,12 @@ print("\n".join(format(int.from_bytes(image[at:at + 8], "little"), "064b") for a
     /usr/bin/time -f ">> Vsim: %e s wall, %U s user, %M KB peak" \
         timeout "${VEXSIM_TIMEOUT:-1800}" script -qec './obj_dir/Vsim < /dev/null' /dev/null < /dev/null 2>&1 \
         | tee "$out/console.log" || true
-    [ -f sim.fst ] && mv -f sim.fst "$out/sim.fst" && log "waveform: $out/sim.fst ($(du -h "$out/sim.fst" | cut -f1))"
+    if [ -n "${VEXSIM_TOGGLES:-}" ]; then
+        [ -f toggles.bin ] || { echo "error: the model counted no toggles (built before toggles.cpp?)" >&2; exit 1; }
+        mv -f toggles.bin cycles.txt pins.txt "$out/" && log "toggles: $out/toggles.bin ($(du -h "$out/toggles.bin" | cut -f1))"
+    else
+        [ -f sim.fst ] && mv -f sim.fst "$out/sim.fst" && log "waveform: $out/sim.fst ($(du -h "$out/sim.fst" | cut -f1))"
+    fi
     log "duart console lines: $(grep -c '\[duart\]' "$out/console.log" || true)"
     cd "$HERE"; rm -rf "$run"
 }
