@@ -38,7 +38,8 @@ from pre_silicon_flow.firmware.experiment import EXPERIMENTS  # noqa: E402
 
 # What this VexRiscv runs of the flow's instructions: no Zba, Zbb, Zbs or Zbkb, so an experiment that
 # needs them (bitmanip, random-sequence) fails to assemble, not at run time. No `c`, as in the flow.
-MARCH = 'rv32im_zicsr'
+# Zkne and Zknd are the AES instructions of its AesZknPlugin (GenCramSoC.scala).
+MARCH = 'rv32im_zicsr_zkne_zknd'
 # What baochip.S writes to the testbench's CSR `report`, which the simulation's console shows:
 START = 1 << 28           # first, once; also the mark of a word's high half
 TRIGGER = 0x800           # an instruction sequence's trigger-high store
